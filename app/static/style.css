@@ -1,0 +1,5 @@
+body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0;
+       display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; }
+main { text-align: center; }
+h1 { font-size: 2.5rem; margin-bottom: 0.25rem; }
+#status { color: #4ade80; }
