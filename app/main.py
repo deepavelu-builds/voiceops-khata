@@ -39,3 +39,10 @@ async def index():
 
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+# --- Phase 2: Gemini Live voice bridge ---
+import logging  # noqa: E402
+from app.live import live_endpoint  # noqa: E402
+
+logging.basicConfig(level=logging.INFO)
+app.add_api_websocket_route("/ws/live", live_endpoint)

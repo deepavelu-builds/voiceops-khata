@@ -9,8 +9,10 @@
 <body>
   <main>
     <h1>🎙️ VoiceOps Khata</h1>
-    <p>Voice-first bookkeeping for kirana shops</p>
-    <p>Server status: <strong id="status">checking...</strong></p>
+    <p class="subtitle">Speak in Hinglish or Tanglish, just like at your shop counter</p>
+    <button id="talkBtn" type="button">Start talking</button>
+    <p>Status: <strong id="status">idle</strong></p>
+    <section id="transcript" aria-live="polite"></section>
   </main>
   <script src="/static/app.js"></script>
 </body>
