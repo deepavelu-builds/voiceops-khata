@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Owner Dashboard - VoiceOps Khata</title>
+  <link rel="stylesheet" href="/static/dashboard.css">
+</head>
+<body>
+  <header>
+    <h1>📒 Sharma Kirana · Owner Dashboard</h1>
+    <button id="logoutBtn" type="button" hidden>Logout</button>
+  </header>
+
+  <section id="loginView" class="card login">
+    <h2>Owner login</h2>
+    <form id="loginForm">
+      <input id="pin" type="password" inputmode="numeric" autocomplete="current-password"
+             placeholder="Enter PIN" minlength="4" maxlength="12" required>
+      <button type="submit">Login</button>
+    </form>
+    <p id="loginError" class="error"></p>
+  </section>
+
+  <main id="appView" hidden>
+    <section class="card">
+      <h2>⏳ Waiting for your approval</h2>
+      <div id="pendingList"></div>
+    </section>
+    <section class="card phone">
+      <h2>📱 WhatsApp receipts <span class="tag">simulated</span></h2>
+      <div id="receiptList"></div>
+    </section>
+  </main>
+
+  <script src="/static/dashboard.js"></script>
+</body>
+</html>

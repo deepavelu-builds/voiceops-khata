@@ -46,3 +46,14 @@ from app.live import live_endpoint  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 app.add_api_websocket_route("/ws/live", live_endpoint)
+
+
+# --- Phase 5: owner dashboard (PIN-protected approvals + simulated WhatsApp receipts) ---
+from app.owner import router as owner_router  # noqa: E402
+
+app.include_router(owner_router)
+
+
+@app.get("/dashboard")
+async def dashboard():
+    return FileResponse(os.path.join(STATIC_DIR, "dashboard.html"))

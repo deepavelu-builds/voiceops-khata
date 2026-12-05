@@ -44,9 +44,10 @@ def main():
     for doc_id, data in INVENTORY.items():
         shop.collection("inventory").document(doc_id).set(data)
     deleted = 0
-    for doc in shop.collection("ledger").stream():
-        doc.reference.delete()
-        deleted += 1
+    for name in ("ledger", "receipts"):
+        for doc in shop.collection(name).stream():
+            doc.reference.delete()
+            deleted += 1
     print(f"Seeded {len(CUSTOMERS)} customers, {len(INVENTORY)} items; cleared {deleted} ledger entries.")
 
 

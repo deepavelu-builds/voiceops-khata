@@ -1,8 +1,8 @@
-"""Firestore data layer for the demo kirana shop: customers, inventory and ledger.
+"""Firestore data layer for the demo kirana shop: customers, inventory, ledger and receipts.
 
 Every change to money or stock happens inside a Firestore transaction, so an
-entry is either fully saved (ledger + stock + balance) or not saved at all.
-All functions return small JSON-safe dicts that are sent back to Gemini.
+entry is either fully saved (ledger + stock + balance + receipt) or not saved.
+All functions return small JSON-safe dicts that are sent back to Gemini or the dashboard.
 """
 import datetime
 import os
@@ -11,6 +11,7 @@ import re
 from google.cloud import firestore
 
 SHOP_ID = os.environ.get("SHOP_ID", "sharma-kirana")
+SHOP_NAME = "Sharma Kirana"
 MAX_ITEMS_PER_ENTRY = 20
 MAX_QUANTITY = 1000
 MAX_PAYMENT = 100000
@@ -47,8 +48,16 @@ def _qty(q):
     return int(q) if float(q).is_integer() else q
 
 
+def _iso(value):
+    return value.isoformat() if hasattr(value, "isoformat") else None
+
+
 def _invalid_id():
     return {"status": "invalid", "retryable": False, "message": "Unknown id."}
+
+
+def valid_id(value):
+    return bool(_ID_RE.match(str(value or "")))
 
 
 def _find(collection, spoken_name):
@@ -112,6 +121,16 @@ def _summary(entry_type, customer, lines, total, balance_after):
             f"Balance due after: Rs {balance_after} (limit Rs {customer[1].get('credit_limit', 0)}).")
 
 
+def _receipt_text(entry, balance_after):
+    name = entry.get("customer_name") or "Customer"
+    if entry.get("entry_type") == "payment":
+        body = f"Rs {entry.get('total')} payment mil gaya."
+    else:
+        items = ", ".join(f"{_qty(l['quantity'])} {l['unit']} {l['name']}" for l in entry.get("items", []))
+        body = f"Aapke khate mein {items} (Rs {entry.get('total')}) udhaar likha gaya."
+    return f"{SHOP_NAME}: Namaste {name} ji! {body} Kul baaki: Rs {balance_after}. Dhanyavaad!"
+
+
 def _recent_committed(limit=5):
     """Newest entries that have been committed (drafts have no committed_at)."""
     query = _ledger().order_by("committed_at", direction=firestore.Query.DESCENDING).limit(limit)
@@ -141,7 +160,7 @@ def _recent_duplicate(entry_type, customer_id, lines, total):
 
 
 def prepare_entry(entry_type, customer_name="", items=None, payment_amount=0):
-    """Validate an entry and save it as a draft. Nothing changes until confirm_entry."""
+    """Validate an entry and save it as a draft (or send it for owner approval)."""
     if entry_type not in ENTRY_TYPES:
         return {"status": "invalid", "retryable": False,
                 "message": "entry_type must be credit_sale, cash_sale or payment."}
@@ -198,7 +217,7 @@ def prepare_entry(entry_type, customer_name="", items=None, payment_amount=0):
     summary = _summary(entry_type, customer, lines, total, balance_after)
     ref = _ledger().document()
     ref.set({
-        "status": "draft",
+        "status": "pending_approval" if needs_approval else "draft",
         "entry_type": entry_type,
         "customer_id": customer_id,
         "customer_name": customer[1]["name"] if customer else None,
@@ -216,22 +235,28 @@ def prepare_entry(entry_type, customer_name="", items=None, payment_amount=0):
         result["next_step"] = (f"Warn the owner: the same entry was saved {duplicate_age} seconds ago. "
                                "Ask if they really want to add it again.")
     if needs_approval:
-        result["next_step"] = "Tell the owner this goes over the credit limit and needs owner approval."
+        result["status"] = "pending_owner_approval"
+        result["next_step"] = ("Tell the owner this goes over the credit limit, so it was sent to the "
+                               "owner dashboard for approval. It is NOT saved yet. Do not call confirm_entry.")
     return result
 
 
 @firestore.transactional
-def _commit_in_transaction(transaction, ref):
+def _commit_in_transaction(transaction, ref, owner_approved=False):
     snap = ref.get(transaction=transaction)
     if not snap.exists:
-        return {"status": "not_found", "retryable": False, "message": "That draft does not exist."}
+        return {"status": "not_found", "retryable": False, "message": "That entry does not exist."}
     entry = snap.to_dict()
-    if entry.get("status") != "draft":
-        return {"status": f"already_{entry.get('status')}", "retryable": False}
-    if entry.get("needs_owner_approval"):
-        transaction.update(ref, {"status": "pending_approval"})
-        return {"status": "pending_owner_approval", "retryable": False,
-                "message": "Sent to the owner for approval. It is NOT saved yet."}
+    status = entry.get("status")
+    if owner_approved:
+        if status != "pending_approval":
+            return {"status": f"already_{status}", "retryable": False}
+    else:
+        if status == "pending_approval":
+            return {"status": "pending_owner_approval", "retryable": False,
+                    "message": "Waiting for owner approval on the dashboard. It is NOT saved yet."}
+        if status != "draft":
+            return {"status": f"already_{status}", "retryable": False}
 
     # Firestore needs all reads before any writes inside a transaction.
     inventory = _shop().collection("inventory")
@@ -251,23 +276,53 @@ def _commit_in_transaction(transaction, ref):
 
     balance_after = None
     if customer_snap is not None and customer_snap.exists:
+        customer = customer_snap.to_dict() or {}
         change = entry["total"] if entry["entry_type"] == "credit_sale" else -entry["total"]
-        balance_after = (customer_snap.to_dict() or {}).get("balance", 0) + change
+        balance_after = customer.get("balance", 0) + change
         transaction.update(customer_ref, {"balance": balance_after})
+        # Simulated WhatsApp receipt, saved in the same transaction as the entry.
+        transaction.set(_shop().collection("receipts").document(), {
+            "entry_id": ref.id,
+            "customer_name": entry.get("customer_name"),
+            "phone_masked": f"******{customer.get('phone_last4', '0000')}",
+            "text": _receipt_text(entry, balance_after),
+            "channel": "WhatsApp (simulated)",
+            "created_at": firestore.SERVER_TIMESTAMP,
+        })
 
-    transaction.update(ref, {"status": "committed", "committed_at": firestore.SERVER_TIMESTAMP})
+    transaction.update(ref, {"status": "committed", "committed_at": firestore.SERVER_TIMESTAMP,
+                             "approved_by_owner": owner_approved})
     return {"status": "committed", "summary": entry.get("summary", ""), "balance_due_after": balance_after,
-            "message": "Saved. Now you may tell the owner it is done."}
+            "message": "Saved and receipt sent. Now you may tell the owner it is done."}
 
 
 def confirm_entry(draft_id):
-    if not _ID_RE.match(str(draft_id or "")):
+    if not valid_id(draft_id):
         return _invalid_id()
     return _commit_in_transaction(_client().transaction(), _ledger().document(str(draft_id)))
 
 
+def approve_entry(entry_id):
+    """Owner approved an over-limit entry on the dashboard."""
+    if not valid_id(entry_id):
+        return _invalid_id()
+    return _commit_in_transaction(_client().transaction(), _ledger().document(str(entry_id)),
+                                  owner_approved=True)
+
+
+def reject_entry(entry_id):
+    if not valid_id(entry_id):
+        return _invalid_id()
+    ref = _ledger().document(str(entry_id))
+    snap = ref.get()
+    if not snap.exists or (snap.to_dict() or {}).get("status") != "pending_approval":
+        return {"status": "not_found", "retryable": False, "message": "Nothing to reject."}
+    ref.update({"status": "rejected", "rejected_at": firestore.SERVER_TIMESTAMP})
+    return {"status": "rejected", "message": "Rejected by owner. Nothing was saved."}
+
+
 def cancel_entry(draft_id):
-    if not _ID_RE.match(str(draft_id or "")):
+    if not valid_id(draft_id):
         return _invalid_id()
     ref = _ledger().document(str(draft_id))
     snap = ref.get()
@@ -314,6 +369,24 @@ def _reverse_in_transaction(transaction, ref):
 
 def reverse_entry(entry_id):
     """Step 2 of undo: reverse a saved entry. Only after the owner says yes."""
-    if not _ID_RE.match(str(entry_id or "")):
+    if not valid_id(entry_id):
         return _invalid_id()
     return _reverse_in_transaction(_client().transaction(), _ledger().document(str(entry_id)))
+
+
+def list_pending():
+    """Entries waiting for owner approval, oldest first (for the dashboard)."""
+    docs = _ledger().where(filter=firestore.FieldFilter("status", "==", "pending_approval")).stream()
+    rows = [(d.id, d.to_dict() or {}) for d in docs]
+    rows.sort(key=lambda r: _iso(r[1].get("created_at")) or "")
+    return [{"id": doc_id, "customer_name": e.get("customer_name"), "summary": e.get("summary"),
+             "total": e.get("total"), "created_at": _iso(e.get("created_at"))} for doc_id, e in rows]
+
+
+def list_receipts(limit=10):
+    """Latest simulated WhatsApp receipts, newest first (for the dashboard)."""
+    query = (_shop().collection("receipts")
+             .order_by("created_at", direction=firestore.Query.DESCENDING).limit(limit))
+    return [{"id": d.id, "customer_name": r.get("customer_name"), "phone_masked": r.get("phone_masked"),
+             "text": r.get("text"), "channel": r.get("channel"), "created_at": _iso(r.get("created_at"))}
+            for d in query.stream() for r in [d.to_dict() or {}]]
