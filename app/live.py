@@ -17,6 +17,7 @@ from google import genai
 from google.genai import types
 
 from app.tools import store
+from app import counter
 from app.tools.declarations import TOOLS, run_tool
 
 logger = logging.getLogger("voiceops.live")
@@ -217,6 +218,10 @@ async def live_endpoint(ws: WebSocket) -> None:
     global _active_sessions
     if not _origin_allowed(ws):
         logger.warning("Rejected WebSocket from origin: %s", ws.headers.get("origin"))
+        await ws.close(code=1008)
+        return
+    if not counter.has_access(ws.cookies):
+        logger.warning("Rejected WebSocket without a counter or owner session")
         await ws.close(code=1008)
         return
     if _active_sessions >= MAX_CONCURRENT_SESSIONS:

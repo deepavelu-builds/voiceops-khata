@@ -1,0 +1,20 @@
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+  background: #FAFAF7; color: #1F2937;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.login-card { width: min(92vw, 380px); background: #fff; border-radius: 18px;
+  padding: 32px 28px; box-shadow: 0 10px 30px rgba(15, 118, 110, 0.12); text-align: center; }
+.logo { width: 64px; height: 64px; margin: 0 auto 12px; border-radius: 50%;
+  background: #0F766E; display: grid; place-items: center; font-size: 30px; }
+h1 { margin: 0; font-size: 1.5rem; color: #0F766E; }
+.sub { margin: 4px 0 24px; color: #6B7280; }
+form { display: grid; gap: 10px; text-align: left; }
+label { font-weight: 600; font-size: 0.9rem; }
+input { padding: 12px 14px; border: 1px solid #D1D5DB; border-radius: 10px; font-size: 1rem; }
+input:focus { outline: 2px solid #0F766E; border-color: #0F766E; }
+button { margin-top: 6px; padding: 12px; border: 0; border-radius: 10px; background: #0F766E;
+  color: #fff; font-size: 1rem; font-weight: 600; cursor: pointer; }
+button:disabled { opacity: 0.6; cursor: wait; }
+.msg { min-height: 1.2em; margin: 4px 0 0; color: #DC2626; font-size: 0.9rem; }
+.foot { margin: 20px 0 0; font-size: 0.85rem; color: #6B7280; }
+.foot a { color: #0F766E; }

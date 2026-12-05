@@ -33,9 +33,22 @@ async def health():
     return JSONResponse({"status": "ok"})
 
 
+from fastapi import Request  # noqa: E402
+from fastapi.responses import RedirectResponse  # noqa: E402
+from app import counter  # noqa: E402
+
+
 @app.get("/")
-async def index():
-    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+async def index(request: Request):
+    # Voice counter needs a counter or owner session (checked on the server).
+    if not counter.has_access(request.cookies):
+        return RedirectResponse("/login", status_code=303)
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/login")
+async def login_page():
+    return FileResponse(os.path.join(STATIC_DIR, "login.html"))
 
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -52,6 +65,7 @@ app.add_api_websocket_route("/ws/live", live_endpoint)
 from app.owner import router as owner_router  # noqa: E402
 
 app.include_router(owner_router)
+app.include_router(counter.router)
 
 
 @app.get("/dashboard")

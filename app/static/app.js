@@ -231,7 +231,12 @@ function start() {
   ws = new WebSocket(`${proto}://${location.host}/ws/live`);
   ws.binaryType = "arraybuffer";
   ws.onmessage = handleMessage;
-  ws.onclose = () => { if (running) stop(); };
+  ws.onclose = () => {
+    if (running) stop();
+    fetch("/api/counter/session", { cache: "no-store", credentials: "same-origin" })
+      .then((r) => { if (r.status === 401) window.location.replace("/login"); })
+      .catch(() => {});
+  };
 }
 
 function stop() {

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VoiceOps Khata · Sign in</title>
+  <link rel="stylesheet" href="/static/login.css">
+</head>
+<body>
+  <main class="login-card">
+    <div class="logo">🎙️</div>
+    <h1>VoiceOps Khata</h1>
+    <p class="sub">Velu Stores · Voice counter</p>
+    <form id="loginForm" autocomplete="off">
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" minlength="3" maxlength="32" required autofocus autocapitalize="none" spellcheck="false">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" minlength="4" maxlength="64" required>
+      <button type="submit" id="loginBtn">Sign in</button>
+      <p id="loginMsg" class="msg" role="alert"></p>
+    </form>
+    <p class="foot">Owner? <a href="/dashboard">Open the dashboard</a></p>
+  </main>
+  <script src="/static/login.js"></script>
+</body>
+</html>
