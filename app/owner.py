@@ -151,3 +151,11 @@ async def reject(entry_id: str, request: Request, response: Response):
         raise HTTPException(status_code=400, detail="Bad id")
     result = await asyncio.to_thread(store.reject_entry, entry_id)
     return {"status": result.get("status")}
+
+
+@router.get("/records")
+async def records(request: Request, response: Response):
+    """Read-only Khata records tab (owner PIN session required)."""
+    _require_owner(request)
+    _no_store(response)
+    return await asyncio.to_thread(store.khata_records)

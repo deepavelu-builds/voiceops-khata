@@ -430,6 +430,56 @@ def reverse_entry(entry_id):
     return _reverse_in_transaction(_client().transaction(), _ledger().document(str(entry_id)))
 
 
+def _entry_label(e):
+    status = e.get("status")
+    payment = "pay" in str(e.get("entry_type", ""))
+    if status == "committed":
+        if payment:
+            return "Payment"
+        return "Approved udhaar" if e.get("approved_by_owner") else "Udhaar"
+    return {"pending_approval": "Waiting approval", "rejected": "Rejected", "cancelled": "Cancelled",
+            "draft": "Draft", "reversed": "Reversed"}.get(status, str(status or "").replace("_", " ").title())
+
+
+def _items_text(e):
+    import re
+    s = str(e.get("summary") or "")
+    if ": " in s:
+        s = s.split(": ", 1)[1]
+    s = s.split(". Total")[0]
+    return re.sub(r"\s*=\s*Rs\s*[0-9,]+.*$", "", s).strip()
+
+
+def khata_records(history_limit=10):
+    """Read-only data for the owner's Khata records tab: customers with history, and stock."""
+    customers, by_id = [], {}
+    for d in _shop().collection("customers").stream():
+        c = d.to_dict() or {}
+        row = {"name": c.get("name"), "language": c.get("language"), "balance": c.get("balance", 0),
+               "credit_limit": c.get("credit_limit", 0), "history": []}
+        customers.append(row)
+        by_id[d.id] = row
+    query = _ledger().order_by("created_at", direction=firestore.Query.DESCENDING).limit(300)
+    for d in query.stream():
+        e = d.to_dict() or {}
+        row = by_id.get(e.get("customer_id"))
+        if not row or len(row["history"]) >= history_limit:
+            continue
+        row["history"].append({
+            "time": _iso(e.get("committed_at") or e.get("rejected_at") or e.get("created_at")),
+            "label": _entry_label(e), "items": _items_text(e), "total": e.get("total", 0)})
+    customers.sort(key=lambda c: str(c["name"] or ""))
+    stock = []
+    for d in _shop().collection("inventory").stream():
+        i = d.to_dict() or {}
+        stock.append({"name": i.get("name"), "name_ta": i.get("name_ta"),
+                      "aliases": [a for a in (i.get("aliases") or [])][:2],
+                      "price": i.get("price", 0), "unit": i.get("unit", ""), "stock": i.get("stock", 0),
+                      "low": (i.get("stock", 0) or 0) <= 10})
+    stock.sort(key=lambda s: str(s["name"] or ""))
+    return {"customers": customers, "stock": stock}
+
+
 def list_pending():
     """Entries waiting for owner approval, oldest first (for the dashboard)."""
     docs = _ledger().where(filter=firestore.FieldFilter("status", "==", "pending_approval")).stream()

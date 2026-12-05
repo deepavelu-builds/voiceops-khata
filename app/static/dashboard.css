@@ -108,3 +108,83 @@ body {
 .wa-text { margin: 0; font-size: .9rem; line-height: 1.4; color: #111; }
 .wa-meta { margin: .3rem 0 0; font-size: .7rem; color: #667781; text-align: right; }
 .wa-empty { color: #667781; text-align: center; margin-top: 2rem; font-size: .9rem; }
+
+/* --- Khata records tab --- */
+.tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--border, #E5E7EB); margin-bottom: 1.25rem; }
+.tab { background: none; border: 0; padding: .7rem 1rem; font: inherit; font-weight: 600; color: var(--muted, #6B7280);
+  border-bottom: 3px solid transparent; cursor: pointer; }
+.tab.active { color: #0F766E; border-bottom-color: #0F766E; }
+.records { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+.records-foot { grid-column: 1 / -1; color: var(--muted, #6B7280); font-size: .8rem; margin: 0; }
+.muted-note { color: var(--muted, #6B7280); font-size: .82rem; margin: -.5rem 0 .8rem; }
+.cust { border-top: 1px solid var(--border, #E5E7EB); padding: .7rem 0; }
+.cust:first-child { border-top: 0; }
+.cust-head { width: 100%; display: flex; align-items: center; gap: .6rem; background: none; border: 0; padding: 0;
+  font: inherit; text-align: left; cursor: pointer; color: inherit; }
+.cust-name { font-weight: 600; }
+.cust-lang { font-size: .72rem; color: var(--muted, #6B7280); background: #F1F5F9; border-radius: 999px; padding: .1rem .5rem; }
+.cust-amt { margin-left: auto; font-variant-numeric: tabular-nums; }
+.flag { font-size: .72rem; font-weight: 600; border-radius: 999px; padding: .15rem .55rem; }
+.flag-over { background: #FEE2E2; color: #B91C1C; }
+.flag-near { background: #FEF3C7; color: #B45309; }
+.bar { height: 6px; background: #F1F5F9; border-radius: 999px; margin-top: .45rem; overflow: hidden; }
+.bar-fill { height: 100%; background: #0F766E; border-radius: 999px; }
+.bar-fill.over { background: #DC2626; }
+.bar-fill.near { background: #F59E0B; }
+.hist { margin: .6rem 0 0 1.2rem; display: grid; gap: .35rem; font-size: .86rem; }
+.hist-row { display: grid; grid-template-columns: 7.5rem 8.5rem 1fr auto; gap: .5rem; align-items: center; }
+.hist-time { color: var(--muted, #6B7280); }
+.hist-amt { font-variant-numeric: tabular-nums; text-align: right; }
+.hist-row.dim { color: var(--muted, #6B7280); }
+.hist-row.dim .hist-amt { text-decoration: line-through; }
+.hchip { font-size: .72rem; font-weight: 600; border-radius: 999px; padding: .12rem .5rem; justify-self: start; background: #F1F5F9; color: #475569; }
+.hchip.udhaar { background: #CCFBF1; color: #0F766E; }
+.hchip.payment { background: #DCFCE7; color: #15803D; }
+.hchip.wait { background: #FEF3C7; color: #B45309; }
+.hist-empty { color: var(--muted, #6B7280); font-size: .85rem; margin: .5rem 0 0 1.2rem; }
+.stock-row { display: grid; grid-template-columns: 1fr auto auto; gap: .75rem; align-items: center;
+  border-top: 1px solid var(--border, #E5E7EB); padding: .6rem 0; }
+.stock-row:first-child { border-top: 0; }
+.stock-alias { display: block; font-size: .75rem; color: var(--muted, #6B7280); }
+.stock-price, .stock-qty { font-variant-numeric: tabular-nums; }
+@media (max-width: 800px) { .records { grid-template-columns: 1fr; } .hist-row { grid-template-columns: 1fr auto; } }
+
+/* --- Khata records tab --- */
+.tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--border, #E5E7EB); margin-bottom: 1.25rem; }
+.tab { background: none; border: 0; padding: .7rem 1rem; font: inherit; font-weight: 600; color: var(--muted, #6B7280);
+  border-bottom: 3px solid transparent; cursor: pointer; }
+.tab.active { color: #0F766E; border-bottom-color: #0F766E; }
+.records { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+.records-foot { grid-column: 1 / -1; color: var(--muted, #6B7280); font-size: .8rem; margin: 0; }
+.muted-note { color: var(--muted, #6B7280); font-size: .82rem; margin: -.5rem 0 .8rem; }
+.cust { border-top: 1px solid var(--border, #E5E7EB); padding: .7rem 0; }
+.cust:first-child { border-top: 0; }
+.cust-head { width: 100%; display: flex; align-items: center; gap: .6rem; background: none; border: 0; padding: 0;
+  font: inherit; text-align: left; cursor: pointer; color: inherit; }
+.cust-name { font-weight: 600; }
+.cust-lang { font-size: .72rem; color: var(--muted, #6B7280); background: #F1F5F9; border-radius: 999px; padding: .1rem .5rem; }
+.cust-amt { margin-left: auto; font-variant-numeric: tabular-nums; }
+.flag { font-size: .72rem; font-weight: 600; border-radius: 999px; padding: .15rem .55rem; }
+.flag-over { background: #FEE2E2; color: #B91C1C; }
+.flag-near { background: #FEF3C7; color: #B45309; }
+.bar { height: 6px; background: #F1F5F9; border-radius: 999px; margin-top: .45rem; overflow: hidden; }
+.bar-fill { height: 100%; background: #0F766E; border-radius: 999px; }
+.bar-fill.over { background: #DC2626; }
+.bar-fill.near { background: #F59E0B; }
+.hist { margin: .6rem 0 0 1.2rem; display: grid; gap: .35rem; font-size: .86rem; }
+.hist-row { display: grid; grid-template-columns: 7.5rem 8.5rem 1fr auto; gap: .5rem; align-items: center; }
+.hist-time { color: var(--muted, #6B7280); }
+.hist-amt { font-variant-numeric: tabular-nums; text-align: right; }
+.hist-row.dim { color: var(--muted, #6B7280); }
+.hist-row.dim .hist-amt { text-decoration: line-through; }
+.hchip { font-size: .72rem; font-weight: 600; border-radius: 999px; padding: .12rem .5rem; justify-self: start; background: #F1F5F9; color: #475569; }
+.hchip.udhaar { background: #CCFBF1; color: #0F766E; }
+.hchip.payment { background: #DCFCE7; color: #15803D; }
+.hchip.wait { background: #FEF3C7; color: #B45309; }
+.hist-empty { color: var(--muted, #6B7280); font-size: .85rem; margin: .5rem 0 0 1.2rem; }
+.stock-row { display: grid; grid-template-columns: 1fr auto auto; gap: .75rem; align-items: center;
+  border-top: 1px solid var(--border, #E5E7EB); padding: .6rem 0; }
+.stock-row:first-child { border-top: 0; }
+.stock-alias { display: block; font-size: .75rem; color: var(--muted, #6B7280); }
+.stock-price, .stock-qty { font-variant-numeric: tabular-nums; }
+@media (max-width: 800px) { .records { grid-template-columns: 1fr; } .hist-row { grid-template-columns: 1fr auto; } }

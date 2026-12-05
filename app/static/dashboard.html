@@ -33,6 +33,23 @@
   </section>
 
   <main id="appView" class="wrap" hidden>
+    <nav class="tabs" role="tablist">
+      <button id="tabOverview" class="tab active" type="button" role="tab" aria-selected="true">Overview</button>
+      <button id="tabRecords" class="tab" type="button" role="tab" aria-selected="false">Khata records</button>
+    </nav>
+    <section id="recordsView" class="records" hidden>
+      <section class="card">
+        <h2>Customers</h2>
+        <p class="muted-note">Balance vs credit limit · tap a name for history</p>
+        <div id="customerList"></div>
+      </section>
+      <section class="card">
+        <h2>Stock</h2>
+        <p class="muted-note">Price · units left</p>
+        <div id="stockList"></div>
+      </section>
+      <p class="records-foot">Read-only view · phone numbers masked · owner PIN required</p>
+    </section>
     <section class="kpis">
       <div class="kpi">
         <span class="kpi-label">Today's udhaar</span>
@@ -83,5 +100,6 @@
   </main>
 
   <script src="/static/dashboard.js"></script>
+  <script src="/static/dashboard-records.js"></script>
 </body>
 </html>
