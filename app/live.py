@@ -2,7 +2,7 @@
 
 Browser -> server: binary frames of 16 kHz, 16-bit, mono PCM audio.
 Server -> browser: binary frames of 24 kHz PCM audio from Gemini, plus JSON
-text frames for transcripts and turn events.
+text frames for transcripts, tool activity and turn events.
 """
 import asyncio
 import json
@@ -13,6 +13,8 @@ from urllib.parse import urlparse
 from fastapi import WebSocket, WebSocketDisconnect
 from google import genai
 from google.genai import types
+
+from app.tools.declarations import TOOLS, run_tool
 
 logger = logging.getLogger("voiceops.live")
 
@@ -30,14 +32,20 @@ ALLOWED_ORIGINS = {
     o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()
 }
 
-SYSTEM_INSTRUCTION = """You are Khata Saathi, a friendly female voice assistant for a small Indian kirana shop owner.
+SYSTEM_INSTRUCTION = """You are Khata Saathi, a friendly female voice assistant for Sharma Kirana Store, a small Indian grocery shop.
 The owner talks to you at a busy shop counter, often in Hinglish (Hindi mixed with English) or Tanglish (Tamil mixed with English).
-Always reply in the same language mix the owner used.
-Keep every reply short, one or two sentences, because the owner is busy with customers.
-When the owner mentions an item, quantity, price or customer name, repeat it back clearly so they can confirm it.
-If the owner corrects themselves mid-sentence, for example says five kilo and then says no three kilo, use only the corrected value.
-If something is unclear, ask one short question instead of guessing.
-Never use markdown, lists or emojis, because everything you say is spoken aloud."""
+Always reply in the same language mix the owner used. Keep every reply short, one or two sentences.
+You keep the shop's khata using your tools. Never make up balances, prices or stock. Always use the tools.
+
+For every udhaar sale, cash sale or customer payment, follow these steps:
+First call prepare_entry with the final values. If the owner corrected themselves, for example said five kilo and then no three kilo, use only the corrected value.
+Then read the summary back to the owner in their language and ask them to confirm with a yes or no.
+Only after the owner clearly says yes, haan, sari or okay, call confirm_entry with the draft_id.
+Only after confirm_entry returns committed may you say the entry is saved.
+If the owner says no or changes anything, call cancel_entry, then call prepare_entry again with the new values.
+If a tool says needs_owner_approval or pending_owner_approval, tell the owner the customer is over the credit limit and the entry is waiting for owner approval. Never say it is saved.
+If a tool returns not_found or ambiguous, ask the owner one short question.
+Say money as rupees. Never use markdown, lists or emojis, because everything you say is spoken aloud."""
 
 _client = None
 _active_sessions = 0
@@ -57,6 +65,7 @@ def _build_config():
     return types.LiveConnectConfig(
         response_modalities=["AUDIO"],
         system_instruction=SYSTEM_INSTRUCTION,
+        tools=TOOLS,
         speech_config=types.SpeechConfig(
             language_code="en-IN",
             voice_config=types.VoiceConfig(
@@ -95,10 +104,27 @@ async def _browser_to_gemini(ws: WebSocket, session) -> None:
             continue  # ignore empty or oversized frames
         chunks += 1
         if chunks % 40 == 1:  # log about every 2 seconds
-            logger.info("Mic audio flowing: %d chunks so far (%d bytes each)", chunks, len(data))
+            logger.info("Mic audio flowing: %d chunks so far", chunks)
         await session.send_realtime_input(
             audio=types.Blob(data=data, mime_type="audio/pcm;rate=16000")
         )
+
+
+async def _handle_tool_call(ws: WebSocket, session, tool_call) -> None:
+    """Runs each requested tool and sends the results back to Gemini."""
+    responses = []
+    for fc in tool_call.function_calls or []:
+        result = await run_tool(fc.name, dict(fc.args or {}))
+        logger.info("Tool %s -> %s", fc.name, result.get("status"))
+        await _send_json(ws, {
+            "type": "tool",
+            "name": fc.name,
+            "status": str(result.get("status", "")),
+            "summary": str(result.get("summary") or result.get("message") or ""),
+        })
+        responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result))
+    if responses:
+        await session.send_tool_response(function_responses=responses)
 
 
 async def _gemini_to_browser(ws: WebSocket, session) -> None:
@@ -107,11 +133,13 @@ async def _gemini_to_browser(ws: WebSocket, session) -> None:
         # receive() yields one model turn, then ends - so we loop for the next turn.
         async for msg in session.receive():
             got_message = True
+            if msg.tool_call:
+                await _handle_tool_call(ws, session, msg.tool_call)
+                continue
             sc = msg.server_content
             if sc is None:
                 continue
             if sc.interrupted:
-                logger.info("Gemini was interrupted")
                 await _send_json(ws, {"type": "interrupted"})
             if sc.input_transcription and sc.input_transcription.text:
                 logger.info("Gemini heard: %s", sc.input_transcription.text)
@@ -124,7 +152,6 @@ async def _gemini_to_browser(ws: WebSocket, session) -> None:
                     if part.inline_data and part.inline_data.data:
                         await ws.send_bytes(part.inline_data.data)
             if sc.turn_complete:
-                logger.info("Gemini turn complete")
                 await _send_json(ws, {"type": "turn_complete"})
         if not got_message:
             logger.info("Gemini session closed")

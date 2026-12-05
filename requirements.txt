@@ -1,4 +1,5 @@
 fastapi==0.165.1
+google-cloud-firestore==2.34.2
 google-genai==3.7.0
 starlette==1.10.0
 uvicorn==0.55.0

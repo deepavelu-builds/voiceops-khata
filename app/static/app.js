@@ -6,6 +6,14 @@ const talkBtn = document.getElementById("talkBtn");
 const statusEl = document.getElementById("status");
 const transcriptEl = document.getElementById("transcript");
 
+const TOOL_LABELS = {
+  lookup_customer: "🔎 Customer",
+  check_stock: "📦 Stock",
+  prepare_entry: "📝 Draft",
+  confirm_entry: "✅ Saved",
+  cancel_entry: "❌ Cancelled",
+};
+
 let ws = null;
 let micStream = null;
 let micCtx = null;
@@ -17,6 +25,8 @@ let running = false;
 let lastError = "";
 
 function setStatus(text) { statusEl.textContent = text; }
+
+function scrollDown() { transcriptEl.scrollTop = transcriptEl.scrollHeight; }
 
 function addText(role, text) {
   if (role === "model") bubbles.user = null;
@@ -32,7 +42,18 @@ function addText(role, text) {
     bubbles[role] = body;
   }
   bubbles[role].textContent += text;
-  transcriptEl.scrollTop = transcriptEl.scrollHeight;
+  scrollDown();
+}
+
+function addToolEvent(msg) {
+  let label = TOOL_LABELS[msg.name] || "⚙️ Tool";
+  if (msg.name === "confirm_entry" && msg.status !== "committed") label = "⏳ Not saved";
+  const div = document.createElement("div");
+  div.className = "bubble tool";
+  div.textContent = `${label} · ${String(msg.status)}${msg.summary ? " · " + String(msg.summary) : ""}`;
+  transcriptEl.appendChild(div);
+  bubbles = { user: null, model: null };
+  scrollDown();
 }
 
 function playPcm(arrayBuffer) {
@@ -86,6 +107,7 @@ function handleMessage(event) {
       break;
     case "user": addText("user", String(msg.text)); break;
     case "model": addText("model", String(msg.text)); break;
+    case "tool": addToolEvent(msg); break;
     case "interrupted": stopPlayback(); bubbles.model = null; break;
     case "turn_complete": bubbles = { user: null, model: null }; break;
     case "error": lastError = String(msg.message); setStatus(lastError); break;

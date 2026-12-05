@@ -1,0 +1,234 @@
+"""Firestore data layer for the demo kirana shop: customers, inventory and ledger.
+
+Every change to money or stock happens inside a Firestore transaction, so an
+entry is either fully saved (ledger + stock + balance) or not saved at all.
+All functions return small JSON-safe dicts that are sent back to Gemini.
+"""
+import os
+import re
+
+from google.cloud import firestore
+
+SHOP_ID = os.environ.get("SHOP_ID", "sharma-kirana")
+MAX_ITEMS_PER_ENTRY = 20
+MAX_QUANTITY = 1000
+MAX_PAYMENT = 100000
+MAX_NAME_LEN = 60
+ENTRY_TYPES = ("credit_sale", "cash_sale", "payment")
+_DRAFT_ID_RE = re.compile(r"^[A-Za-z0-9]{1,40}$")  # blocks path tricks like "../"
+
+_db = None
+
+
+def _client():
+    global _db
+    if _db is None:
+        _db = firestore.Client(project=os.environ.get("GOOGLE_CLOUD_PROJECT") or None)
+    return _db
+
+
+def _shop():
+    return _client().collection("shops").document(SHOP_ID)
+
+
+def _norm(text):
+    """Lowercase, trim, and collapse repeated letters so daal=dal, chaawal=chawal, aata=atta."""
+    text = re.sub(r"\s+", " ", str(text or "")).strip().lower()[:MAX_NAME_LEN]
+    return re.sub(r"(.)\1+", r"\1", text)
+
+
+def _qty(q):
+    return int(q) if float(q).is_integer() else q
+
+
+def _find(collection, spoken_name):
+    """Match a spoken name against each document's name and aliases.
+
+    Returns ((doc_id, data), []) on a unique match, or (None, candidate_names).
+    """
+    wanted = _norm(spoken_name)
+    if not wanted:
+        return None, []
+    rows = [(d.id, d.to_dict()) for d in _shop().collection(collection).stream()]
+
+    def names(row):
+        data = row[1]
+        return [_norm(data.get("name"))] + [_norm(a) for a in data.get("aliases", [])]
+
+    exact = [r for r in rows if wanted in names(r)]
+    if len(exact) == 1:
+        return exact[0], []
+    partial = [r for r in rows if any(n and (wanted in n or n in wanted) for n in names(r))]
+    if len(partial) == 1 and not exact:
+        return partial[0], []
+    return None, [r[1].get("name") for r in (exact or partial)]
+
+
+def _not_found(kind, spoken, candidates):
+    if candidates:
+        return {"status": "ambiguous", "retryable": False, "candidates": candidates[:5],
+                "message": f"More than one {kind} matches '{spoken}'. Ask the owner which one."}
+    return {"status": "not_found", "retryable": False,
+            "message": f"No {kind} called '{spoken}' in this shop. Ask the owner to repeat it."}
+
+
+def lookup_customer(customer_name):
+    row, candidates = _find("customers", customer_name)
+    if not row:
+        return _not_found("customer", _norm(customer_name), candidates)
+    data = row[1]
+    return {"status": "ok", "customer": data["name"], "balance_due": data.get("balance", 0),
+            "credit_limit": data.get("credit_limit", 0)}
+
+
+def check_stock(item_name):
+    row, candidates = _find("inventory", item_name)
+    if not row:
+        return _not_found("item", _norm(item_name), candidates)
+    data = row[1]
+    return {"status": "ok", "item": data["name"], "in_stock": data.get("stock", 0),
+            "unit": data.get("unit", ""), "price_per_unit": data.get("price", 0)}
+
+
+def _summary(entry_type, customer, lines, total, balance_after):
+    item_text = ", ".join(
+        f"{_qty(l['quantity'])} {l['unit']} {l['name']} = Rs {l['amount']}" for l in lines
+    )
+    if entry_type == "payment":
+        return f"Payment of Rs {total} from {customer[1]['name']}. Balance due after: Rs {balance_after}."
+    if entry_type == "cash_sale":
+        return f"Cash sale: {item_text}. Total Rs {total}."
+    return (f"Udhaar for {customer[1]['name']}: {item_text}. Total Rs {total}. "
+            f"Balance due after: Rs {balance_after} (limit Rs {customer[1].get('credit_limit', 0)}).")
+
+
+def prepare_entry(entry_type, customer_name="", items=None, payment_amount=0):
+    """Validate an entry and save it as a draft. Nothing changes until confirm_entry."""
+    if entry_type not in ENTRY_TYPES:
+        return {"status": "invalid", "retryable": False,
+                "message": "entry_type must be credit_sale, cash_sale or payment."}
+
+    customer = None
+    if entry_type in ("credit_sale", "payment"):
+        customer, candidates = _find("customers", customer_name)
+        if not customer:
+            return _not_found("customer", _norm(customer_name), candidates)
+
+    lines, total = [], 0
+    if entry_type == "payment":
+        try:
+            amount = float(payment_amount)
+        except (TypeError, ValueError):
+            amount = 0
+        if not 0 < amount <= MAX_PAYMENT:
+            return {"status": "invalid", "retryable": False, "message": "Ask the owner for the payment amount."}
+        total = int(round(amount))
+    else:
+        if not items:
+            return {"status": "invalid", "retryable": False, "message": "Ask the owner which items and how much."}
+        for raw in list(items)[:MAX_ITEMS_PER_ENTRY]:
+            raw = raw if isinstance(raw, dict) else {}
+            item, candidates = _find("inventory", raw.get("item_name"))
+            if not item:
+                return _not_found("item", _norm(raw.get("item_name")), candidates)
+            try:
+                qty = float(raw.get("quantity"))
+            except (TypeError, ValueError):
+                qty = 0
+            if not 0 < qty <= MAX_QUANTITY:
+                return {"status": "invalid", "retryable": False,
+                        "message": f"Ask the owner how much {item[1]['name']}."}
+            if qty > item[1].get("stock", 0):
+                return {"status": "insufficient_stock", "retryable": False, "item": item[1]["name"],
+                        "in_stock": item[1].get("stock", 0), "message": "Tell the owner there is not enough stock."}
+            amount = int(round(item[1]["price"] * qty))
+            lines.append({"item_id": item[0], "name": item[1]["name"], "quantity": qty,
+                          "unit": item[1].get("unit", ""), "unit_price": item[1]["price"], "amount": amount})
+            total += amount
+
+    needs_approval, balance_after = False, None
+    if customer:
+        balance = customer[1].get("balance", 0)
+        if entry_type == "credit_sale":
+            balance_after = balance + total
+            needs_approval = balance_after > customer[1].get("credit_limit", 0)
+        else:
+            balance_after = balance - total
+
+    summary = _summary(entry_type, customer, lines, total, balance_after)
+    ref = _shop().collection("ledger").document()
+    ref.set({
+        "status": "draft",
+        "entry_type": entry_type,
+        "customer_id": customer[0] if customer else None,
+        "customer_name": customer[1]["name"] if customer else None,
+        "items": lines,
+        "total": total,
+        "needs_owner_approval": needs_approval,
+        "summary": summary,
+        "created_at": firestore.SERVER_TIMESTAMP,
+    })
+    result = {"status": "ok", "draft_id": ref.id, "summary": summary, "total": total,
+              "needs_owner_approval": needs_approval,
+              "next_step": "Read the summary to the owner and ask yes or no before calling confirm_entry."}
+    if needs_approval:
+        result["next_step"] = "Tell the owner this goes over the credit limit and needs owner approval."
+    return result
+
+
+@firestore.transactional
+def _commit_in_transaction(transaction, ref):
+    snap = ref.get(transaction=transaction)
+    if not snap.exists:
+        return {"status": "not_found", "retryable": False, "message": "That draft does not exist."}
+    entry = snap.to_dict()
+    if entry.get("status") != "draft":
+        return {"status": f"already_{entry.get('status')}", "retryable": False}
+    if entry.get("needs_owner_approval"):
+        transaction.update(ref, {"status": "pending_approval"})
+        return {"status": "pending_owner_approval", "retryable": False,
+                "message": "Sent to the owner for approval. It is NOT saved yet."}
+
+    # Firestore needs all reads before any writes inside a transaction.
+    inventory = _shop().collection("inventory")
+    item_snaps = [(line, inventory.document(line["item_id"]).get(transaction=transaction))
+                  for line in entry.get("items", [])]
+    customer_ref = (_shop().collection("customers").document(entry["customer_id"])
+                    if entry.get("customer_id") else None)
+    customer_snap = customer_ref.get(transaction=transaction) if customer_ref else None
+
+    for line, item_snap in item_snaps:
+        if (item_snap.to_dict() or {}).get("stock", 0) < line["quantity"]:
+            return {"status": "insufficient_stock", "retryable": False, "item": line["name"]}
+
+    for line, item_snap in item_snaps:
+        new_stock = (item_snap.to_dict() or {}).get("stock", 0) - line["quantity"]
+        transaction.update(item_snap.reference, {"stock": new_stock})
+
+    balance_after = None
+    if customer_snap is not None and customer_snap.exists:
+        change = entry["total"] if entry["entry_type"] == "credit_sale" else -entry["total"]
+        balance_after = (customer_snap.to_dict() or {}).get("balance", 0) + change
+        transaction.update(customer_ref, {"balance": balance_after})
+
+    transaction.update(ref, {"status": "committed", "committed_at": firestore.SERVER_TIMESTAMP})
+    return {"status": "committed", "summary": entry.get("summary", ""), "balance_due_after": balance_after,
+            "message": "Saved. Now you may tell the owner it is done."}
+
+
+def confirm_entry(draft_id):
+    if not _DRAFT_ID_RE.match(str(draft_id or "")):
+        return {"status": "invalid", "retryable": False, "message": "Unknown draft id."}
+    ref = _shop().collection("ledger").document(str(draft_id))
+    return _commit_in_transaction(_client().transaction(), ref)
+
+
+def cancel_entry(draft_id):
+    if not _DRAFT_ID_RE.match(str(draft_id or "")):
+        return {"status": "invalid", "retryable": False, "message": "Unknown draft id."}
+    ref = _shop().collection("ledger").document(str(draft_id))
+    snap = ref.get()
+    if not snap.exists or (snap.to_dict() or {}).get("status") != "draft":
+        return {"status": "not_found", "retryable": False, "message": "Nothing to cancel."}
+    ref.update({"status": "cancelled"})
+    return {"status": "cancelled", "message": "Draft discarded. Nothing was saved."}

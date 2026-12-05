@@ -11,3 +11,4 @@ h1 { font-size: 2.2rem; margin-bottom: 0.25rem; }
 .bubble.user { background: #1e293b; margin-right: 15%; }
 .bubble.model { background: #14532d; margin-left: 15%; }
 .label { display: block; font-size: 0.75rem; color: #94a3b8; margin-bottom: 0.2rem; }
+.bubble.tool { background: #1e1b4b; color: #c7d2fe; font-size: 0.85rem; text-align: center; }
