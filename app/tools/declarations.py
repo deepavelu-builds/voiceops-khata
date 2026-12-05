@@ -26,6 +26,14 @@ _NO_WORDS = {"nahi", "nahin", "nai", "no", "nope", "mat", "illa", "illai", "vend
 _YES_SCRIPT = ["हाँ", "हां", "ठीक", "सही", "ओके", "ஆமா", "சரி", "ஓகே"]
 _NO_SCRIPT = ["नहीं", "नही", "मत", "रुको", "இல்ல", "வேண்டாம்"]
 
+# More natural confirmations heard at the counter (Tanglish / Hinglish / script).
+_YES_WORDS |= {"pannalaam", "pannalam", "pannunga", "pannu", "podu", "podunga", "ezhuthu", "ezhudhu",
+               "ezhuthunga", "aamaa", "aamaam", "haanji", "hanji", "kardo", "likho", "likhdo", "bilkul", "sure"}
+_NO_WORDS |= {"venaam", "venam", "vendaam", "vendaa", "pannadhe", "pannathe", "pannaadhe", "mat", "nako"}
+_YES_SCRIPT += ["பண்ணலாம்", "பண்ணுங்க", "பண்ணு", "போடு", "போடுங்க", "எழுது", "कर दो", "करो", "लिख दो", "बिल्कुल"]
+_YES_SCRIPT += ["kar do", "likh do", "save karo", "save pannu"]
+_NO_SCRIPT += ["வேணாம்", "வேணா", "வேண்டா", "பண்ணாத", "மாட்டேன்", "रहने दो", "मत करो"]
+
 GATED_TOOLS = {"confirm_entry", "reverse_entry"}
 
 
