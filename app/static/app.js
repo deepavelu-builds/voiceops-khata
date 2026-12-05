@@ -12,7 +12,10 @@ const TOOL_LABELS = {
   prepare_entry: "📝 Draft",
   confirm_entry: "✅ Saved",
   cancel_entry: "❌ Cancelled",
+  undo_last_entry: "↩️ Undo?",
+  reverse_entry: "↩️ Undone",
 };
+
 
 let ws = null;
 let micStream = null;

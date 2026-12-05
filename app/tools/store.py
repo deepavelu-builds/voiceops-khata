@@ -4,6 +4,7 @@ Every change to money or stock happens inside a Firestore transaction, so an
 entry is either fully saved (ledger + stock + balance) or not saved at all.
 All functions return small JSON-safe dicts that are sent back to Gemini.
 """
+import datetime
 import os
 import re
 
@@ -14,8 +15,9 @@ MAX_ITEMS_PER_ENTRY = 20
 MAX_QUANTITY = 1000
 MAX_PAYMENT = 100000
 MAX_NAME_LEN = 60
+DUPLICATE_WINDOW_SECONDS = 120
 ENTRY_TYPES = ("credit_sale", "cash_sale", "payment")
-_DRAFT_ID_RE = re.compile(r"^[A-Za-z0-9]{1,40}$")  # blocks path tricks like "../"
+_ID_RE = re.compile(r"^[A-Za-z0-9]{1,40}$")  # blocks path tricks like "../"
 
 _db = None
 
@@ -31,6 +33,10 @@ def _shop():
     return _client().collection("shops").document(SHOP_ID)
 
 
+def _ledger():
+    return _shop().collection("ledger")
+
+
 def _norm(text):
     """Lowercase, trim, and collapse repeated letters so daal=dal, chaawal=chawal, aata=atta."""
     text = re.sub(r"\s+", " ", str(text or "")).strip().lower()[:MAX_NAME_LEN]
@@ -39,6 +45,10 @@ def _norm(text):
 
 def _qty(q):
     return int(q) if float(q).is_integer() else q
+
+
+def _invalid_id():
+    return {"status": "invalid", "retryable": False, "message": "Unknown id."}
 
 
 def _find(collection, spoken_name):
@@ -102,6 +112,34 @@ def _summary(entry_type, customer, lines, total, balance_after):
             f"Balance due after: Rs {balance_after} (limit Rs {customer[1].get('credit_limit', 0)}).")
 
 
+def _recent_committed(limit=5):
+    """Newest entries that have been committed (drafts have no committed_at)."""
+    query = _ledger().order_by("committed_at", direction=firestore.Query.DESCENDING).limit(limit)
+    return [(d.reference, d.to_dict() or {}) for d in query.stream()]
+
+
+def _signature(entry_type, customer_id, lines, total):
+    items = tuple(sorted((l["item_id"], float(l["quantity"])) for l in lines or []))
+    return (entry_type, customer_id, total, items)
+
+
+def _recent_duplicate(entry_type, customer_id, lines, total):
+    """Seconds since an identical entry was saved, or None if there is no recent duplicate."""
+    wanted = _signature(entry_type, customer_id, lines, total)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    for _, entry in _recent_committed():
+        saved_at = entry.get("committed_at")
+        if entry.get("status") != "committed" or not saved_at:
+            continue
+        age = (now - saved_at).total_seconds()
+        if age > DUPLICATE_WINDOW_SECONDS:
+            break
+        if _signature(entry.get("entry_type"), entry.get("customer_id"),
+                      entry.get("items"), entry.get("total")) == wanted:
+            return int(age)
+    return None
+
+
 def prepare_entry(entry_type, customer_name="", items=None, payment_amount=0):
     """Validate an entry and save it as a draft. Nothing changes until confirm_entry."""
     if entry_type not in ENTRY_TYPES:
@@ -155,12 +193,14 @@ def prepare_entry(entry_type, customer_name="", items=None, payment_amount=0):
         else:
             balance_after = balance - total
 
+    customer_id = customer[0] if customer else None
+    duplicate_age = _recent_duplicate(entry_type, customer_id, lines, total)
     summary = _summary(entry_type, customer, lines, total, balance_after)
-    ref = _shop().collection("ledger").document()
+    ref = _ledger().document()
     ref.set({
         "status": "draft",
         "entry_type": entry_type,
-        "customer_id": customer[0] if customer else None,
+        "customer_id": customer_id,
         "customer_name": customer[1]["name"] if customer else None,
         "items": lines,
         "total": total,
@@ -171,6 +211,10 @@ def prepare_entry(entry_type, customer_name="", items=None, payment_amount=0):
     result = {"status": "ok", "draft_id": ref.id, "summary": summary, "total": total,
               "needs_owner_approval": needs_approval,
               "next_step": "Read the summary to the owner and ask yes or no before calling confirm_entry."}
+    if duplicate_age is not None:
+        result["possible_duplicate"] = True
+        result["next_step"] = (f"Warn the owner: the same entry was saved {duplicate_age} seconds ago. "
+                               "Ask if they really want to add it again.")
     if needs_approval:
         result["next_step"] = "Tell the owner this goes over the credit limit and needs owner approval."
     return result
@@ -217,18 +261,59 @@ def _commit_in_transaction(transaction, ref):
 
 
 def confirm_entry(draft_id):
-    if not _DRAFT_ID_RE.match(str(draft_id or "")):
-        return {"status": "invalid", "retryable": False, "message": "Unknown draft id."}
-    ref = _shop().collection("ledger").document(str(draft_id))
-    return _commit_in_transaction(_client().transaction(), ref)
+    if not _ID_RE.match(str(draft_id or "")):
+        return _invalid_id()
+    return _commit_in_transaction(_client().transaction(), _ledger().document(str(draft_id)))
 
 
 def cancel_entry(draft_id):
-    if not _DRAFT_ID_RE.match(str(draft_id or "")):
-        return {"status": "invalid", "retryable": False, "message": "Unknown draft id."}
-    ref = _shop().collection("ledger").document(str(draft_id))
+    if not _ID_RE.match(str(draft_id or "")):
+        return _invalid_id()
+    ref = _ledger().document(str(draft_id))
     snap = ref.get()
     if not snap.exists or (snap.to_dict() or {}).get("status") != "draft":
         return {"status": "not_found", "retryable": False, "message": "Nothing to cancel."}
     ref.update({"status": "cancelled"})
     return {"status": "cancelled", "message": "Draft discarded. Nothing was saved."}
+
+
+def undo_last_entry():
+    """Step 1 of undo: find the last saved entry and describe it. Changes nothing."""
+    for ref, entry in _recent_committed():
+        if entry.get("status") == "committed":
+            return {"status": "ok", "entry_id": ref.id, "summary": f"Last saved entry: {entry.get('summary', '')}",
+                    "next_step": "Ask the owner if they want to undo this entry. If yes, call reverse_entry."}
+    return {"status": "not_found", "retryable": False, "message": "There is no saved entry to undo."}
+
+
+@firestore.transactional
+def _reverse_in_transaction(transaction, ref):
+    snap = ref.get(transaction=transaction)
+    entry = snap.to_dict() or {}
+    if entry.get("status") != "committed":
+        return {"status": f"already_{entry.get('status')}", "retryable": False}
+
+    inventory = _shop().collection("inventory")
+    item_snaps = [(line, inventory.document(line["item_id"]).get(transaction=transaction))
+                  for line in entry.get("items", [])]
+    customer_ref = (_shop().collection("customers").document(entry["customer_id"])
+                    if entry.get("customer_id") else None)
+    customer_snap = customer_ref.get(transaction=transaction) if customer_ref else None
+
+    for line, item_snap in item_snaps:
+        new_stock = (item_snap.to_dict() or {}).get("stock", 0) + line["quantity"]
+        transaction.update(item_snap.reference, {"stock": new_stock})
+    if customer_snap is not None and customer_snap.exists:
+        change = entry["total"] if entry["entry_type"] == "credit_sale" else -entry["total"]
+        new_balance = (customer_snap.to_dict() or {}).get("balance", 0) - change
+        transaction.update(customer_ref, {"balance": new_balance})
+    transaction.update(ref, {"status": "reversed", "reversed_at": firestore.SERVER_TIMESTAMP})
+    return {"status": "reversed", "summary": f"Undone: {entry.get('summary', '')}",
+            "message": "The entry was reversed. Stock and balance are restored."}
+
+
+def reverse_entry(entry_id):
+    """Step 2 of undo: reverse a saved entry. Only after the owner says yes."""
+    if not _ID_RE.match(str(entry_id or "")):
+        return _invalid_id()
+    return _reverse_in_transaction(_client().transaction(), _ledger().document(str(entry_id)))

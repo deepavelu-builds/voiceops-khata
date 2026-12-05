@@ -28,6 +28,7 @@ VOICE = os.environ.get("LIVE_VOICE", "Kore")  # female voice, matches the person
 MAX_SESSION_SECONDS = int(os.environ.get("MAX_SESSION_SECONDS", "600"))
 MAX_CONCURRENT_SESSIONS = int(os.environ.get("MAX_CONCURRENT_SESSIONS", "3"))
 MAX_AUDIO_CHUNK_BYTES = 32000  # about 1 second of 16 kHz 16-bit mono audio
+MAX_USER_TEXT = 500  # only the owner's latest words are kept for the yes-lock
 ALLOWED_ORIGINS = {
     o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()
 }
@@ -42,8 +43,11 @@ First call prepare_entry with the final values. If the owner corrected themselve
 Then read the summary back to the owner in their language and ask them to confirm with a yes or no.
 Only after the owner clearly says yes, haan, sari or okay, call confirm_entry with the draft_id.
 Only after confirm_entry returns committed may you say the entry is saved.
+If confirm_entry returns needs_clear_yes, ask the owner to say haan or yes clearly. Nothing was saved.
 If the owner says no or changes anything, call cancel_entry, then call prepare_entry again with the new values.
+If prepare_entry says possible_duplicate, warn the owner that the same entry was just saved and ask if they really want it again.
 If a tool says needs_owner_approval or pending_owner_approval, tell the owner the customer is over the credit limit and the entry is waiting for owner approval. Never say it is saved.
+If the owner wants to undo or remove the last entry, call undo_last_entry, read the entry back, and only after a clear yes call reverse_entry with the entry_id.
 If a tool returns not_found or ambiguous, ask the owner one short question.
 Say money as rupees. Never use markdown, lists or emojis, because everything you say is spoken aloud."""
 
@@ -110,11 +114,11 @@ async def _browser_to_gemini(ws: WebSocket, session) -> None:
         )
 
 
-async def _handle_tool_call(ws: WebSocket, session, tool_call) -> None:
+async def _handle_tool_call(ws: WebSocket, session, tool_call, state: dict) -> None:
     """Runs each requested tool and sends the results back to Gemini."""
     responses = []
     for fc in tool_call.function_calls or []:
-        result = await run_tool(fc.name, dict(fc.args or {}))
+        result = await run_tool(fc.name, dict(fc.args or {}), last_user_text=state["user_text"])
         logger.info("Tool %s -> %s", fc.name, result.get("status"))
         await _send_json(ws, {
             "type": "tool",
@@ -127,14 +131,14 @@ async def _handle_tool_call(ws: WebSocket, session, tool_call) -> None:
         await session.send_tool_response(function_responses=responses)
 
 
-async def _gemini_to_browser(ws: WebSocket, session) -> None:
+async def _gemini_to_browser(ws: WebSocket, session, state: dict) -> None:
     while True:
         got_message = False
         # receive() yields one model turn, then ends - so we loop for the next turn.
         async for msg in session.receive():
             got_message = True
             if msg.tool_call:
-                await _handle_tool_call(ws, session, msg.tool_call)
+                await _handle_tool_call(ws, session, msg.tool_call, state)
                 continue
             sc = msg.server_content
             if sc is None:
@@ -142,8 +146,10 @@ async def _gemini_to_browser(ws: WebSocket, session) -> None:
             if sc.interrupted:
                 await _send_json(ws, {"type": "interrupted"})
             if sc.input_transcription and sc.input_transcription.text:
-                logger.info("Gemini heard: %s", sc.input_transcription.text)
-                await _send_json(ws, {"type": "user", "text": sc.input_transcription.text})
+                text = sc.input_transcription.text
+                state["user_text"] = (state["user_text"] + " " + text)[-MAX_USER_TEXT:]
+                logger.info("Gemini heard: %s", text)
+                await _send_json(ws, {"type": "user", "text": text})
             if sc.output_transcription and sc.output_transcription.text:
                 logger.info("Gemini replied: %s", sc.output_transcription.text)
                 await _send_json(ws, {"type": "model", "text": sc.output_transcription.text})
@@ -152,6 +158,7 @@ async def _gemini_to_browser(ws: WebSocket, session) -> None:
                     if part.inline_data and part.inline_data.data:
                         await ws.send_bytes(part.inline_data.data)
             if sc.turn_complete:
+                state["user_text"] = ""  # the next yes must come from the owner's next turn
                 await _send_json(ws, {"type": "turn_complete"})
         if not got_message:
             logger.info("Gemini session closed")
@@ -170,6 +177,7 @@ async def live_endpoint(ws: WebSocket) -> None:
         return
 
     _active_sessions += 1
+    state = {"user_text": ""}
     try:
         await ws.accept()
         logger.info("Connecting to Gemini Live (%s in %s)...", MODEL, LOCATION)
@@ -178,7 +186,7 @@ async def live_endpoint(ws: WebSocket) -> None:
             await _send_json(ws, {"type": "ready"})
             tasks = {
                 asyncio.create_task(_browser_to_gemini(ws, session)),
-                asyncio.create_task(_gemini_to_browser(ws, session)),
+                asyncio.create_task(_gemini_to_browser(ws, session, state)),
             }
             done, pending = await asyncio.wait(
                 tasks, timeout=MAX_SESSION_SECONDS, return_when=asyncio.FIRST_COMPLETED

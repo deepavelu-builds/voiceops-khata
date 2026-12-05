@@ -2,9 +2,14 @@
 
 Tool arguments come from the model, so every call is filtered to known
 parameters and run in a worker thread (the Firestore client is synchronous).
+
+Safety lock: tools that change money or stock (confirm_entry, reverse_entry)
+only run if the owner's latest words contain a clear "yes". This is checked on
+the server, so the model cannot save an entry on its own.
 """
 import asyncio
 import logging
+import re
 
 from google.genai import types
 
@@ -12,9 +17,33 @@ from app.tools import store
 
 logger = logging.getLogger("voiceops.tools")
 
+# Words that count as a clear yes / no (Latin script, matched as whole words).
+_YES_WORDS = {"haan", "han", "haa", "ha", "yes", "yeah", "yep", "ok", "okay", "theek", "thik",
+              "sahi", "save", "confirm", "done", "karo", "sari", "seri", "aama", "aamam", "correct"}
+_NO_WORDS = {"nahi", "nahin", "nai", "no", "nope", "mat", "illa", "illai", "venda", "vendam",
+             "cancel", "wait", "ruko", "galat"}
+# Same idea for Hindi (Devanagari) and Tamil script, matched as substrings.
+_YES_SCRIPT = ["हाँ", "हां", "ठीक", "सही", "ओके", "ஆமா", "சரி", "ஓகே"]
+_NO_SCRIPT = ["नहीं", "नही", "मत", "रुको", "இல்ல", "வேண்டாம்"]
+
+GATED_TOOLS = {"confirm_entry", "reverse_entry"}
+
+
+def is_clear_yes(text):
+    """True only if the text contains a yes word and no no-word."""
+    t = str(text or "").lower()
+    words = set(re.findall(r"[a-z]+", t))
+    if words & _NO_WORDS or any(w in t for w in _NO_SCRIPT):
+        return False
+    return bool(words & _YES_WORDS) or any(w in t for w in _YES_SCRIPT)
+
 
 def _text(description):
     return types.Schema(type="STRING", description=description)
+
+
+def _id_param(description):
+    return types.Schema(type="OBJECT", properties={"draft_id": _text(description)}, required=["draft_id"])
 
 
 TOOLS = [types.Tool(function_declarations=[
@@ -69,20 +98,26 @@ TOOLS = [types.Tool(function_declarations=[
     ),
     types.FunctionDeclaration(
         name="confirm_entry",
-        description="Save a draft permanently. Call ONLY after the owner clearly says yes to the read-back.",
-        parameters=types.Schema(
-            type="OBJECT",
-            properties={"draft_id": _text("draft_id returned by prepare_entry")},
-            required=["draft_id"],
-        ),
+        description="Save a draft permanently. Call ONLY right after the owner clearly says yes to the read-back.",
+        parameters=_id_param("draft_id returned by prepare_entry"),
     ),
     types.FunctionDeclaration(
         name="cancel_entry",
         description="Discard a draft when the owner says no or wants to change it.",
+        parameters=_id_param("draft_id returned by prepare_entry"),
+    ),
+    types.FunctionDeclaration(
+        name="undo_last_entry",
+        description="When the owner wants to undo or remove the last saved entry, call this first. It only describes the entry.",
+        parameters=types.Schema(type="OBJECT", properties={}),
+    ),
+    types.FunctionDeclaration(
+        name="reverse_entry",
+        description="Reverse a saved entry. Call ONLY after undo_last_entry and the owner clearly says yes.",
         parameters=types.Schema(
             type="OBJECT",
-            properties={"draft_id": _text("draft_id returned by prepare_entry")},
-            required=["draft_id"],
+            properties={"entry_id": _text("entry_id returned by undo_last_entry")},
+            required=["entry_id"],
         ),
     ),
 ])]
@@ -93,14 +128,19 @@ _HANDLERS = {
     "prepare_entry": (store.prepare_entry, {"entry_type", "customer_name", "items", "payment_amount"}),
     "confirm_entry": (store.confirm_entry, {"draft_id"}),
     "cancel_entry": (store.cancel_entry, {"draft_id"}),
+    "undo_last_entry": (store.undo_last_entry, set()),
+    "reverse_entry": (store.reverse_entry, {"entry_id"}),
 }
 
 
-async def run_tool(name, args):
+async def run_tool(name, args, last_user_text=""):
     """Run one tool call from Gemini and always return a JSON-safe dict."""
     handler = _HANDLERS.get(name)
     if handler is None:
         return {"status": "unknown_tool", "retryable": False}
+    if name in GATED_TOOLS and not is_clear_yes(last_user_text):
+        return {"status": "needs_clear_yes", "retryable": False,
+                "message": "The owner has not clearly said yes. Ask them to confirm with haan or yes. Nothing was saved."}
     func, allowed = handler
     clean = {k: v for k, v in (args or {}).items() if k in allowed}
     try:
