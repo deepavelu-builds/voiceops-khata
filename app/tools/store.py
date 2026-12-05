@@ -11,7 +11,7 @@ import re
 from google.cloud import firestore
 
 SHOP_ID = os.environ.get("SHOP_ID", "sharma-kirana")
-SHOP_NAME = "Sharma Kirana"
+SHOP_NAME = "Velu Stores"
 MAX_ITEMS_PER_ENTRY = 20
 MAX_QUANTITY = 1000
 MAX_PAYMENT = 100000
@@ -121,14 +121,28 @@ def _summary(entry_type, customer, lines, total, balance_after):
             f"Balance due after: Rs {balance_after} (limit Rs {customer[1].get('credit_limit', 0)}).")
 
 
-def _receipt_text(entry, balance_after):
+def _receipt_text(entry, balance_after, language="hi", item_data=None):
+    """WhatsApp receipt in the customer's preferred language ("ta" = Tamil, otherwise Hinglish)."""
     name = entry.get("customer_name") or "Customer"
+    total = entry.get("total")
+    item_data = item_data or {}
+    if language == "ta":
+        items = ", ".join(
+            f"{_qty(l['quantity'])} {l['unit']} {item_data.get(l['item_id'], {}).get('name_ta') or l['name']}"
+            for l in entry.get("items", [])
+        )
+        if entry.get("entry_type") == "payment":
+            body = f"₹{total} பணம் பெற்றுக்கொண்டோம்."
+        else:
+            body = f"உங்கள் கணக்கில் {items} (₹{total}) கடனாக எழுதப்பட்டது."
+        return f"{SHOP_NAME}: வணக்கம் {name}! {body} மொத்த பாக்கி: ₹{balance_after}. நன்றி!"
     if entry.get("entry_type") == "payment":
-        body = f"Rs {entry.get('total')} payment mil gaya."
+        body = f"Rs {total} payment mil gaya."
     else:
         items = ", ".join(f"{_qty(l['quantity'])} {l['unit']} {l['name']}" for l in entry.get("items", []))
-        body = f"Aapke khate mein {items} (Rs {entry.get('total')}) udhaar likha gaya."
+        body = f"Aapke khate mein {items} (Rs {total}) udhaar likha gaya."
     return f"{SHOP_NAME}: Namaste {name} ji! {body} Kul baaki: Rs {balance_after}. Dhanyavaad!"
+
 
 
 def _recent_committed(limit=5):
@@ -285,7 +299,8 @@ def _commit_in_transaction(transaction, ref, owner_approved=False):
             "entry_id": ref.id,
             "customer_name": entry.get("customer_name"),
             "phone_masked": f"******{customer.get('phone_last4', '0000')}",
-            "text": _receipt_text(entry, balance_after),
+            "text": _receipt_text(entry, balance_after, customer.get("language", "hi"),
+                    {line["item_id"]: (s.to_dict() or {}) for line, s in item_snaps}),
             "channel": "WhatsApp (simulated)",
             "created_at": firestore.SERVER_TIMESTAMP,
         })
