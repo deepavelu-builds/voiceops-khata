@@ -3,33 +3,82 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Owner Dashboard - VoiceOps Khata</title>
+  <title>Owner Dashboard · Velu Stores</title>
   <link rel="stylesheet" href="/static/dashboard.css">
 </head>
 <body>
-  <header>
-        <h1>📒 Velu Stores · Owner Dashboard</h1>
-    <button id="logoutBtn" type="button" hidden>Logout</button>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">V</span>
+      <span class="brand-name">Velu Stores</span>
+      <span class="brand-shop">· Owner Dashboard</span>
+    </div>
+    <div class="topbar-right">
+      <a class="link" href="/">Voice counter</a>
+      <span id="livePill" class="pill pill-off" hidden><span class="dot"></span><span id="liveText">Live</span></span>
+      <button id="logoutBtn" class="btn btn-ghost" type="button" hidden>Logout</button>
+    </div>
   </header>
 
   <section id="loginView" class="card login">
+    <span class="logo logo-lg">V</span>
     <h2>Owner login</h2>
+    <p class="muted">Enter your PIN to approve entries and see receipts.</p>
     <form id="loginForm">
       <input id="pin" type="password" inputmode="numeric" autocomplete="current-password"
-             placeholder="Enter PIN" minlength="4" maxlength="12" required>
-      <button type="submit">Login</button>
+             placeholder="PIN" minlength="4" maxlength="12" required>
+      <button type="submit" class="btn btn-primary">Login</button>
     </form>
     <p id="loginError" class="error"></p>
   </section>
 
-  <main id="appView" hidden>
-    <section class="card">
-      <h2>⏳ Waiting for your approval</h2>
-      <div id="pendingList"></div>
+  <main id="appView" class="wrap" hidden>
+    <section class="kpis">
+      <div class="kpi">
+        <span class="kpi-label">Today's udhaar</span>
+        <span id="kpiUdhaar" class="kpi-value">₹0</span>
+        <span id="kpiEntries" class="kpi-sub">0 entries saved</span>
+      </div>
+      <div class="kpi">
+        <span class="kpi-label">Receipts sent</span>
+        <span id="kpiReceipts" class="kpi-value">0</span>
+        <span class="kpi-sub">WhatsApp (simulated)</span>
+      </div>
+      <div id="kpiPendingCard" class="kpi">
+        <span class="kpi-label">Pending approvals</span>
+        <span id="kpiPending" class="kpi-value">0</span>
+        <span class="kpi-sub">over credit limit</span>
+      </div>
+      <div class="kpi">
+        <span class="kpi-label">Avg reply time</span>
+        <span class="kpi-row">
+          <span id="kpiReply" class="kpi-value">–</span>
+          <span id="kpiReplyTag" class="tag tag-green" hidden>sub-second</span>
+        </span>
+        <span id="kpiReplySub" class="kpi-sub">no replies measured yet</span>
+      </div>
     </section>
-    <section class="card phone">
-      <h2>📱 WhatsApp receipts <span class="tag">simulated</span></h2>
-      <div id="receiptList"></div>
+
+    <section class="grid">
+      <div class="col">
+        <section class="card">
+          <h2>Waiting for your approval</h2>
+          <div id="pendingList"></div>
+        </section>
+        <section class="card">
+          <h2>Live activity</h2>
+          <ol id="activityList" class="timeline"></ol>
+        </section>
+      </div>
+
+      <section class="card phone-card">
+        <h2>WhatsApp receipts <span class="muted">(simulated)</span></h2>
+        <div class="phone">
+          <div class="phone-notch"></div>
+          <div class="wa-header"><span class="wa-avatar">V</span><span>Velu Stores</span></div>
+          <div id="receiptList" class="wa-chat"></div>
+        </div>
+      </section>
     </section>
   </main>
 

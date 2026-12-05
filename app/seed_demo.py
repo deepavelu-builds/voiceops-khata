@@ -45,7 +45,7 @@ def main():
     for doc_id, data in INVENTORY.items():
         shop.collection("inventory").document(doc_id).set(data)
     deleted = 0
-    for name in ("ledger", "receipts"):
+    for name in ("ledger", "receipts", "metrics"):
         for doc in shop.collection(name).stream():
             doc.reference.delete()
             deleted += 1

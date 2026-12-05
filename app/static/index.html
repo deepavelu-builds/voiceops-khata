@@ -3,17 +3,56 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>VoiceOps Khata</title>
+  <title>VoiceOps Khata · Velu Stores</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <main>
-    <h1>🎙️ VoiceOps Khata</h1>
-    <p class="subtitle">Speak in Hinglish or Tanglish, just like at your shop counter</p>
-    <button id="talkBtn" type="button">Start talking</button>
-    <p>Status: <strong id="status">idle</strong></p>
-    <section id="transcript" aria-live="polite"></section>
-  </main>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">V</span>
+      <span class="brand-name">VoiceOps Khata</span>
+      <span class="brand-shop">· Velu Stores</span>
+    </div>
+    <div class="topbar-right">
+      <span id="connPill" class="pill pill-off"><span class="dot"></span><span id="connText">Gemini Live · offline</span></span>
+      <a class="link" href="/dashboard">Owner dashboard</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <main class="center">
+      <section class="mic-area">
+        <button id="talkBtn" class="mic" type="button" aria-label="Start talking">
+          <span class="ring r1"></span><span class="ring r2"></span>
+          <svg viewBox="0 0 24 24" width="42" height="42" aria-hidden="true">
+            <path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/>
+          </svg>
+        </button>
+        <p id="status" class="status-pill">Tap the mic and speak in Tamil, Hindi or English</p>
+        <p id="latency" class="latency" hidden>⏱ Reply in <strong id="latencyValue">–</strong></p>
+      </section>
+
+      <section class="card transcript-card">
+        <div class="card-head"><h2>Conversation</h2><span class="muted">Live transcript</span></div>
+        <div id="transcript" class="transcript" aria-live="polite">
+          <p id="emptyHint" class="empty">Try: “Ramesh ko do kilo chawal udhaar” or “முருகனுக்கு 3 kg பருப்பு கடன்ல போடுங்க”</p>
+        </div>
+      </section>
+    </main>
+
+    <aside class="side">
+      <section class="card">
+        <h2>This session</h2>
+        <dl class="stats">
+          <div><dt>Saved</dt><dd id="statSaved">0</dd></div>
+          <div><dt>Sent for approval</dt><dd id="statPending">0</dd></div>
+          <div><dt>Corrections</dt><dd id="statCorrections">0</dd></div>
+          <div><dt>Avg reply</dt><dd id="statReply">–</dd></div>
+        </dl>
+      </section>
+    </aside>
+  </div>
+
   <script src="/static/app.js"></script>
 </body>
 </html>

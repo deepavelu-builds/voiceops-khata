@@ -1,19 +1,22 @@
 """Bridges the browser's microphone WebSocket to a Gemini Live API session on Vertex AI.
 
-Browser -> server: binary frames of 16 kHz, 16-bit, mono PCM audio.
-Server -> browser: binary frames of 24 kHz PCM audio from Gemini, plus JSON
-text frames for transcripts, tool activity and turn events.
+Browser -> server: binary frames of 16 kHz, 16-bit, mono PCM audio, plus small JSON
+text frames with measured reply times.
+Server -> browser: binary frames of 24 kHz PCM audio from Gemini, plus JSON text
+frames for transcripts, tool activity (with timings) and turn events.
 """
 import asyncio
 import json
 import logging
 import os
+import time
 from urllib.parse import urlparse
 
 from fastapi import WebSocket, WebSocketDisconnect
 from google import genai
 from google.genai import types
 
+from app.tools import store
 from app.tools.declarations import TOOLS, run_tool
 
 logger = logging.getLogger("voiceops.live")
@@ -23,11 +26,15 @@ PROJECT = os.environ.get("GOOGLE_CLOUD_PROJECT", "")
 LOCATION = os.environ.get("LIVE_LOCATION", "us-central1")
 MODEL = os.environ.get("LIVE_MODEL", "gemini-3.8-live")
 VOICE = os.environ.get("LIVE_VOICE", "Kore")  # female voice, matches the persona
+# Transcripts contain customer names and amounts, so they are NOT logged unless enabled.
+LOG_TRANSCRIPTS = os.environ.get("LOG_TRANSCRIPTS", "false").lower() == "true"
 
 # Cost and abuse guards for the public demo.
 MAX_SESSION_SECONDS = int(os.environ.get("MAX_SESSION_SECONDS", "600"))
 MAX_CONCURRENT_SESSIONS = int(os.environ.get("MAX_CONCURRENT_SESSIONS", "3"))
 MAX_AUDIO_CHUNK_BYTES = 32000  # about 1 second of 16 kHz 16-bit mono audio
+MAX_TEXT_FRAME = 200  # browser JSON frames are tiny
+MAX_METRICS_PER_SESSION = 200
 MAX_USER_TEXT = 500  # only the owner's latest words are kept for the yes-lock
 ALLOWED_ORIGINS = {
     o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()
@@ -49,10 +56,12 @@ If prepare_entry says possible_duplicate, warn the owner that the same entry was
 If a tool says needs_owner_approval or pending_owner_approval, tell the owner the customer is over the credit limit and the entry is waiting for owner approval. Never say it is saved.
 If the owner wants to undo or remove the last entry, call undo_last_entry, read the entry back, and only after a clear yes call reverse_entry with the entry_id.
 If a tool returns not_found or ambiguous, ask the owner one short question.
+Never say internal words like committed, draft_id, status or tool names aloud. Say saved, written or done in the owner's language.
 Say money as rupees. Never use markdown, lists or emojis, because everything you say is spoken aloud."""
 
 _client = None
 _active_sessions = 0
+_background_tasks = set()
 
 
 def _get_client():
@@ -96,35 +105,59 @@ async def _send_json(ws: WebSocket, payload: dict) -> None:
     await ws.send_text(json.dumps(payload))
 
 
-async def _browser_to_gemini(ws: WebSocket, session) -> None:
+def _run_in_background(func, *args) -> None:
+    """Fire-and-forget a blocking call (e.g. a Firestore write) without delaying audio."""
+    task = asyncio.create_task(asyncio.to_thread(func, *args))
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+def _handle_browser_text(text: str, state: dict) -> None:
+    """Accepts only small, well-formed metric frames from the browser."""
+    if len(text) > MAX_TEXT_FRAME or state["metrics"] >= MAX_METRICS_PER_SESSION:
+        return
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return
+    if isinstance(data, dict) and data.get("type") == "metric":
+        state["metrics"] += 1
+        _run_in_background(store.record_metric, data.get("reply_ms"))
+
+
+async def _browser_to_gemini(ws: WebSocket, session, state: dict) -> None:
     chunks = 0
     while True:
         message = await ws.receive()
         if message["type"] == "websocket.disconnect":
             logger.info("Browser disconnected after %d mic chunks", chunks)
             return
+        if message.get("text"):
+            _handle_browser_text(message["text"], state)
+            continue
         data = message.get("bytes")
         if not data or len(data) > MAX_AUDIO_CHUNK_BYTES:
             continue  # ignore empty or oversized frames
         chunks += 1
-        if chunks % 40 == 1:  # log about every 2 seconds
-            logger.info("Mic audio flowing: %d chunks so far", chunks)
         await session.send_realtime_input(
             audio=types.Blob(data=data, mime_type="audio/pcm;rate=16000")
         )
 
 
 async def _handle_tool_call(ws: WebSocket, session, tool_call, state: dict) -> None:
-    """Runs each requested tool and sends the results back to Gemini."""
+    """Runs each requested tool, times it, and sends the results back to Gemini."""
     responses = []
     for fc in tool_call.function_calls or []:
+        started = time.perf_counter()
         result = await run_tool(fc.name, dict(fc.args or {}), last_user_text=state["user_text"])
-        logger.info("Tool %s -> %s", fc.name, result.get("status"))
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        logger.info("Tool %s -> %s (%d ms)", fc.name, result.get("status"), elapsed_ms)
         await _send_json(ws, {
             "type": "tool",
             "name": fc.name,
             "status": str(result.get("status", "")),
             "summary": str(result.get("summary") or result.get("message") or ""),
+            "ms": elapsed_ms,
         })
         responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result))
     if responses:
@@ -148,10 +181,12 @@ async def _gemini_to_browser(ws: WebSocket, session, state: dict) -> None:
             if sc.input_transcription and sc.input_transcription.text:
                 text = sc.input_transcription.text
                 state["user_text"] = (state["user_text"] + " " + text)[-MAX_USER_TEXT:]
-                logger.info("Gemini heard: %s", text)
+                if LOG_TRANSCRIPTS:
+                    logger.info("Heard: %s", text)
                 await _send_json(ws, {"type": "user", "text": text})
             if sc.output_transcription and sc.output_transcription.text:
-                logger.info("Gemini replied: %s", sc.output_transcription.text)
+                if LOG_TRANSCRIPTS:
+                    logger.info("Replied: %s", sc.output_transcription.text)
                 await _send_json(ws, {"type": "model", "text": sc.output_transcription.text})
             if sc.model_turn and sc.model_turn.parts:
                 for part in sc.model_turn.parts:
@@ -177,7 +212,7 @@ async def live_endpoint(ws: WebSocket) -> None:
         return
 
     _active_sessions += 1
-    state = {"user_text": ""}
+    state = {"user_text": "", "metrics": 0}
     try:
         await ws.accept()
         logger.info("Connecting to Gemini Live (%s in %s)...", MODEL, LOCATION)
@@ -185,14 +220,14 @@ async def live_endpoint(ws: WebSocket) -> None:
             logger.info("Gemini Live connected")
             await _send_json(ws, {"type": "ready"})
             tasks = {
-                asyncio.create_task(_browser_to_gemini(ws, session)),
+                asyncio.create_task(_browser_to_gemini(ws, session, state)),
                 asyncio.create_task(_gemini_to_browser(ws, session, state)),
             }
             done, pending = await asyncio.wait(
                 tasks, timeout=MAX_SESSION_SECONDS, return_when=asyncio.FIRST_COMPLETED
             )
             if not done:
-                await _send_json(ws, {"type": "error", "message": "Session time limit reached. Tap Start again."})
+                await _send_json(ws, {"type": "error", "message": "Session time limit reached. Tap the mic again."})
             for task in pending:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)

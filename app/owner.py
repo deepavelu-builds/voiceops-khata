@@ -125,11 +125,12 @@ async def logout(request: Request, response: Response):
 async def summary(request: Request, response: Response):
     _require_owner(request)
     _no_store(response)
-    pending, receipts = await asyncio.gather(
+    pending, receipts, overview = await asyncio.gather(
         asyncio.to_thread(store.list_pending),
         asyncio.to_thread(store.list_receipts),
+        asyncio.to_thread(store.owner_overview),
     )
-    return {"pending": pending, "receipts": receipts}
+    return {"pending": pending, "receipts": receipts, **overview}
 
 
 @router.post("/approvals/{entry_id}/approve")

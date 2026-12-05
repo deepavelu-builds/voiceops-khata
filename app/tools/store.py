@@ -405,3 +405,60 @@ def list_receipts(limit=10):
     return [{"id": d.id, "customer_name": r.get("customer_name"), "phone_masked": r.get("phone_masked"),
              "text": r.get("text"), "channel": r.get("channel"), "created_at": _iso(r.get("created_at"))}
             for d in query.stream() for r in [d.to_dict() or {}]]
+
+
+
+# --- Phase 6: reply-time metrics and owner overview ---------------------------------------
+from zoneinfo import ZoneInfo  # noqa: E402
+
+_IST = ZoneInfo("Asia/Kolkata")
+MAX_REPLY_MS = 30000
+
+
+def record_metric(reply_ms):
+    """Store one measured reply time (owner stops speaking -> first audio back), in ms."""
+    try:
+        value = int(reply_ms)
+    except (TypeError, ValueError):
+        return
+    if 50 <= value <= MAX_REPLY_MS:
+        _shop().collection("metrics").add({"reply_ms": value, "created_at": firestore.SERVER_TIMESTAMP})
+
+
+def _start_of_today():
+    return datetime.datetime.now(_IST).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def owner_overview():
+    """KPIs and recent activity for the owner dashboard."""
+    start = _start_of_today()
+    saved_today = [d.to_dict() or {} for d in
+                   _ledger().where(filter=firestore.FieldFilter("committed_at", ">=", start)).stream()]
+    committed = [e for e in saved_today if e.get("status") == "committed"]
+    receipts_today = sum(1 for _ in _shop().collection("receipts")
+                         .where(filter=firestore.FieldFilter("created_at", ">=", start)).stream())
+    pending = sum(1 for _ in _ledger()
+                  .where(filter=firestore.FieldFilter("status", "==", "pending_approval")).stream())
+    recent = (_shop().collection("metrics")
+              .order_by("created_at", direction=firestore.Query.DESCENDING).limit(20).stream())
+    reply_times = [(d.to_dict() or {}).get("reply_ms") for d in recent]
+    reply_times = [m for m in reply_times if isinstance(m, (int, float))]
+
+    activity = []
+    for d in _ledger().order_by("created_at", direction=firestore.Query.DESCENDING).limit(10).stream():
+        e = d.to_dict() or {}
+        activity.append({"status": e.get("status"), "customer_name": e.get("customer_name"),
+                         "total": e.get("total"), "summary": e.get("summary"),
+                         "time": _iso(e.get("committed_at") or e.get("created_at"))})
+
+    return {
+        "kpis": {
+            "udhaar_today": sum(e.get("total", 0) for e in committed if e.get("entry_type") == "credit_sale"),
+            "entries_today": len(committed),
+            "receipts_today": receipts_today,
+            "pending": pending,
+            "avg_reply_ms": int(sum(reply_times) / len(reply_times)) if reply_times else None,
+            "reply_samples": len(reply_times),
+        },
+        "activity": activity,
+    }
