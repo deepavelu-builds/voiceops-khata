@@ -57,6 +57,15 @@ TOOLS = [types.Tool(function_declarations=[
         ),
     ),
     types.FunctionDeclaration(
+        name="check_status",
+        description="Read-only. Check whether a customer has entries waiting for owner approval, and the latest approved, saved or rejected entry with its time. Use when the owner asks about approvals or pending entries.",
+        parameters=types.Schema(
+            type="OBJECT",
+            properties={"customer_name": _text("Customer name as the owner said it, e.g. Murugan")},
+            required=["customer_name"],
+        ),
+    ),
+    types.FunctionDeclaration(
         name="check_stock",
         description="Check how much of an item is in stock and its price.",
         parameters=types.Schema(
@@ -127,6 +136,7 @@ _HANDLERS = {
     "check_stock": (store.check_stock, {"item_name"}),
     "prepare_entry": (store.prepare_entry, {"entry_type", "customer_name", "items", "payment_amount"}),
     "confirm_entry": (store.confirm_entry, {"draft_id"}),
+    "check_status": (store.check_status, {"customer_name"}),
     "cancel_entry": (store.cancel_entry, {"draft_id"}),
     "undo_last_entry": (store.undo_last_entry, set()),
     "reverse_entry": (store.reverse_entry, {"entry_id"}),

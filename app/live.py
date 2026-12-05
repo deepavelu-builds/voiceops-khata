@@ -28,6 +28,8 @@ MODEL = os.environ.get("LIVE_MODEL", "gemini-3.8-live")
 VOICE = os.environ.get("LIVE_VOICE", "Kore")  # female voice, matches the persona
 # Transcripts contain customer names and amounts, so they are NOT logged unless enabled.
 LOG_TRANSCRIPTS = os.environ.get("LOG_TRANSCRIPTS", "false").lower() == "true"
+# How long a pause (ms) counts as "owner finished speaking". Lower = faster replies.
+SILENCE_MS = int(os.environ.get("SILENCE_MS", "500"))
 
 # Cost and abuse guards for the public demo.
 MAX_SESSION_SECONDS = int(os.environ.get("MAX_SESSION_SECONDS", "600"))
@@ -54,6 +56,7 @@ If confirm_entry returns needs_clear_yes, ask the owner to say haan or yes clear
 If the owner says no or changes anything, call cancel_entry, then call prepare_entry again with the new values.
 If prepare_entry says possible_duplicate, warn the owner that the same entry was just saved and ask if they really want it again.
 If a tool says needs_owner_approval or pending_owner_approval, tell the owner the customer is over the credit limit and the entry is waiting for owner approval. Never say it is saved.
+When confirming or reporting an entry, always say the exact total amount returned by the tool, digit for digit (for example 44 is 'chavalis', never 'chalis'). Never round, estimate or calculate amounts yourself. If the owner asks to approve something, or asks whether something is approved or waiting, first call check_status for that customer and tell the owner what it returns, including the time. You cannot approve or reject entries yourself. Only the owner can, by tapping Approve or Reject on the owner dashboard. If the owner asks you to approve, tell them to tap Approve on the owner dashboard, and never say it is approved. If the same entry is already waiting for approval, do not call prepare_entry again; just remind the owner it is waiting on the dashboard.
 If the owner wants to undo or remove the last entry, call undo_last_entry, read the entry back, and only after a clear yes call reverse_entry with the entry_id.
 If a tool returns not_found or ambiguous, ask the owner one short question.
 Never say internal words like committed, draft_id, status or tool names aloud. Say saved, written or done in the owner's language.
@@ -87,6 +90,12 @@ def _build_config():
         ),
         input_audio_transcription=types.AudioTranscriptionConfig(),
         output_audio_transcription=types.AudioTranscriptionConfig(),
+        realtime_input_config=types.RealtimeInputConfig(
+            automatic_activity_detection=types.AutomaticActivityDetection(
+                end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_HIGH,
+                silence_duration_ms=SILENCE_MS,
+            )
+        ),
     )
 
 

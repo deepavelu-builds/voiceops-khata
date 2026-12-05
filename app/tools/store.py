@@ -100,6 +100,47 @@ def lookup_customer(customer_name):
             "credit_limit": data.get("credit_limit", 0)}
 
 
+def _ist_time(value):
+    try:
+        from datetime import timedelta, timezone
+        return value.astimezone(timezone(timedelta(hours=5, minutes=30))).strftime("%I:%M %p").lstrip("0")
+    except Exception:
+        return ""
+
+
+def check_status(customer_name):
+    """Read-only: entries waiting for owner approval for a customer, plus their latest decided entry."""
+    row, candidates = _find("customers", customer_name)
+    if not row:
+        return _not_found("customer", _norm(customer_name), candidates)
+    cid, data = row
+    try:
+        from google.cloud.firestore_v1.base_query import FieldFilter
+        query = _ledger().where(filter=FieldFilter("customer_id", "==", cid))
+    except ImportError:
+        query = _ledger().where("customer_id", "==", cid)
+    entries = [d.to_dict() or {} for d in query.stream()]
+    pending = [e for e in entries if e.get("status") == "pending_approval"]
+    decided = []
+    for e in entries:
+        if e.get("status") == "committed" and e.get("committed_at"):
+            outcome = "approved_by_owner" if e.get("approved_by_owner") else "saved"
+            decided.append((e["committed_at"], outcome, e))
+        elif e.get("status") == "rejected" and e.get("rejected_at"):
+            decided.append((e["rejected_at"], "rejected_by_owner", e))
+    decided.sort(key=lambda t: t[0], reverse=True)
+    result = {"status": "ok", "customer": data["name"], "balance_due": data.get("balance", 0),
+              "waiting_for_approval": [{"summary": e.get("summary", ""), "total": e.get("total", 0)}
+                                       for e in pending[:3]]}
+    result["recent_entries"] = [{"outcome": outcome, "summary": e.get("summary", ""),
+                                 "total": e.get("total", 0), "time": _ist_time(when)}
+                                for when, outcome, e in decided[:3]]
+    result["next_step"] = ("If waiting_for_approval is empty, tell the owner nothing is waiting, then briefly "
+                           "mention each of recent_entries (newest first) with its outcome and time. If something is waiting, remind the owner to tap Approve "
+                           "or Reject on the owner dashboard.")
+    return result
+
+
 def check_stock(item_name):
     row, candidates = _find("inventory", item_name)
     if not row:
