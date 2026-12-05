@@ -470,6 +470,33 @@ def _start_of_today():
     return datetime.datetime.now(_IST).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
+def shop_summary():
+    """Read-only: today's totals, pending approvals and top dues, for 'aaj ka hisaab'."""
+    start = _start_of_today()
+    saved = [d.to_dict() or {} for d in
+             _ledger().where(filter=firestore.FieldFilter("committed_at", ">=", start)).stream()]
+    committed = [e for e in saved if e.get("status") == "committed"]
+    udhaar = sum(e.get("total", 0) or 0 for e in committed if e.get("entry_type") == "credit_sale")
+    received = sum(e.get("total", 0) or 0 for e in committed if "pay" in str(e.get("entry_type", "")))
+    pending = [d.to_dict() or {} for d in
+               _ledger().where(filter=firestore.FieldFilter("status", "==", "pending_approval")).stream()]
+    customers = [d.to_dict() or {} for d in _shop().collection("customers").stream()]
+    customers.sort(key=lambda c: c.get("balance", 0) or 0, reverse=True)
+    return {
+        "status": "ok",
+        "today": {"entries_saved": len(committed), "udhaar_total": udhaar, "payments_received": received},
+        "waiting_for_approval": [{"customer": e.get("customer_name"), "total": e.get("total", 0)}
+                                 for e in pending[:3]],
+        "top_dues": [{"customer": c.get("name"), "balance_due": c.get("balance", 0),
+                      "credit_limit": c.get("credit_limit", 0),
+                      "over_limit": (c.get("balance", 0) or 0) > (c.get("credit_limit", 0) or 0)}
+                     for c in customers[:3]],
+        "next_step": ("Give a short spoken summary in the owner's language: entries saved today, udhaar total, "
+                      "payments received, any entries waiting for approval (with names), and the one or two "
+                      "customers who owe the most. Mention anyone over their credit limit."),
+    }
+
+
 def owner_overview():
     """KPIs and recent activity for the owner dashboard."""
     start = _start_of_today()
