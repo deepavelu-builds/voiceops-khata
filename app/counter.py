@@ -95,3 +95,15 @@ async def session(request: Request, response: Response):
     if not has_access(request.cookies):
         raise HTTPException(status_code=401, detail="Login required")
     return {"ok": True}
+
+
+@router.post("/logout")
+async def logout(request: Request, response: Response):
+    """Clear the counter session (and any owner session in this browser), then the page goes to /login."""
+    response.headers["Cache-Control"] = "no-store"
+    if not owner._same_origin(request):
+        raise HTTPException(status_code=403, detail="Request blocked")
+    response.delete_cookie(COUNTER_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
+    response.delete_cookie(owner.SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+    response.delete_cookie(owner.CSRF_COOKIE, path="/", secure=True, samesite="strict")
+    return {"ok": True}

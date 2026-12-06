@@ -82,3 +82,8 @@ body {
 .stats dt { color: var(--muted); }
 .stats dd { margin: 0; font-weight: 700; }
 .tips ul { margin: 0; padding-left: 1.1rem; color: var(--muted); font-size: .9rem; line-height: 1.7; }
+
+/* Voice counter logout button */
+.logout-btn { margin-left: .5rem; padding: .35rem .85rem; border: 1px solid #D1D5DB; border-radius: 999px;
+  background: #fff; color: #374151; font: inherit; font-size: .85rem; cursor: pointer; }
+.logout-btn:hover { border-color: #0F766E; color: #0F766E; }

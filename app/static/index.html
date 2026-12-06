@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>VoiceOps Khata · Velu Stores</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/style.css?v=2">
 </head>
 <body>
   <header class="topbar">
@@ -15,6 +15,7 @@
     </div>
     <div class="topbar-right">
       <span id="connPill" class="pill pill-off"><span class="dot"></span><span id="connText">Gemini Live · offline</span></span>
+      <button id="logoutBtn" class="logout-btn" type="button">Logout</button>
       <a class="link" href="/dashboard">Owner dashboard</a>
     </div>
   </header>
@@ -54,5 +55,6 @@
   </div>
 
   <script src="/static/app.js"></script>
+  <script src="/static/counter-logout.js"></script>
 </body>
 </html>
